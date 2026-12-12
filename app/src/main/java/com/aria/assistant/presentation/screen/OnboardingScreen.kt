@@ -259,7 +259,9 @@ fun OnboardingScreen(
                         text = when {
                             downloadState.error != null -> "Download failed: ${downloadState.error}"
                             downloadState.isReady -> "AI model ready!"
-                            downloadState.isInitializing -> "Initializing engine on GPU..."
+                            downloadState.lowEndWarning != null -> "Low-memory device detected"
+                            downloadState.lowEndDeclined -> "Low-memory mode not started"
+                            downloadState.isInitializing -> "Initializing engine..."
                             downloadState.isDownloading -> "Downloading Gemma 4 model..."
                             else -> "Preparing to download..."
                         },
@@ -313,6 +315,39 @@ fun OnboardingScreen(
                                 Text("Loading model into GPU memory...", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             }
                         }
+                    }
+
+                    if (downloadState.lowEndWarning != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    "Low-memory device",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    downloadState.lowEndWarning!!,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                NebulaButton("Try anyway", onClick = { viewModel.confirmLowEndAttempt() })
+                                GhostButton("Not now", onClick = { viewModel.dismissLowEndWarning() })
+                            }
+                        }
+                    }
+                    if (downloadState.lowEndDeclined) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            "Aria needs the AI model loaded to work. You can try the low-memory mode anytime.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        NebulaButton("Try anyway", onClick = { viewModel.confirmLowEndAttempt() })
                     }
 
                     if (downloadState.isReady) {

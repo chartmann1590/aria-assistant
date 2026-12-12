@@ -169,6 +169,16 @@ class MainViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            llmEngine.lastError.collect { error ->
+                // Same stuck-state bug as onboarding: a failed initialize()
+                // otherwise left the app in WAKING_UP forever.
+                if (error != null && !llmEngine.isReady.value) {
+                    AriaLogger.e("MainViewModel", "Engine failed to start: $error")
+                    stateManager.setState(AriaState.ERROR)
+                }
+            }
+        }
+        viewModelScope.launch {
             intentRouter.streamingText.collect { text ->
                 _streamingText.value = text
             }
