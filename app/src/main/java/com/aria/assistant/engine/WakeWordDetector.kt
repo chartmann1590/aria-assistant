@@ -145,6 +145,20 @@ class WakeWordDetector @Inject constructor(
     private var activeNeuralThreshold: Float? = null
 
     private fun startEnergyFallback(onDetected: () -> Unit) {
+        // Re-check RECORD_AUDIO directly here, immediately before creating and
+        // starting AudioRecord. start() already gates on this, but the permission
+        // can be revoked between calls — and lint cannot prove the hasMicPermission
+        // field invariant across methods, so this is the real runtime guard for
+        // the AudioRecord calls below, not just a lint appeasement.
+        hasMicPermission = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMicPermission) {
+            AriaLogger.e("WakeWordDetector", "RECORD_AUDIO not granted; energy fallback not started")
+            cleanup()
+            return
+        }
+
         audioRecord = AudioRecord(
             MediaRecorder.AudioSource.MIC,
             sampleRate,
