@@ -2,6 +2,7 @@ package com.aria.assistant.presentation.viewmodel
 
 import com.aria.assistant.domain.model.VoiceConfig
 import com.aria.assistant.domain.repository.SettingsRepository
+import com.aria.assistant.engine.EngineError
 import com.aria.assistant.engine.LlmEngine
 import com.aria.assistant.engine.ModelCompatibility
 import com.aria.assistant.engine.ModelDownloadManager
@@ -59,7 +60,7 @@ class OnboardingViewModelTest {
         )
         whenever(downloadManager.getCachedModelPath(any())).doReturn(modelPath)
         whenever(llmEngine.isReady).doReturn(MutableStateFlow(false))
-        whenever(llmEngine.lastError).doReturn(MutableStateFlow<String?>(null))
+        whenever(llmEngine.lastError).doReturn(MutableStateFlow<EngineError?>(null))
         whenever(translationManager.supportedLanguages).doReturn(emptyList())
         whenever(translationManager.status).doReturn(MutableStateFlow<TranslationStatus>(TranslationStatus.Ready))
         runBlocking {
@@ -139,7 +140,7 @@ class OnboardingViewModelTest {
 
     @Test
     fun `engine error surfaces as onboarding error instead of an endless spinner`() = runTest {
-        val engineError = MutableStateFlow<String?>(null)
+        val engineError = MutableStateFlow<EngineError?>(null)
         whenever(llmEngine.lastError).doReturn(engineError)
         whenever(llmEngine.assessCompatibility(any())).doReturn(
             ModelCompatibility.Assessment(ModelCompatibility.Tier.SUPPORTED, 8 * gib, modelBytes)
@@ -151,11 +152,50 @@ class OnboardingViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.downloadState.value.isInitializing)
 
-        engineError.value = "This model needs more memory than your phone has."
+        engineError.value = EngineError("This model needs more memory than your phone has.", 1)
         advanceUntilIdle()
 
         val state = vm.downloadState.value
         assertFalse(state.isInitializing)
+        assertEquals("This model needs more memory than your phone has.", state.error)
+    }
+
+    @Test
+    fun `retry after an identical failure surfaces the error again instead of spinning`() = runTest {
+        // Regression test for StateFlow conflation: with a plain String?
+        // error flow, a retry failing with the identical message would never
+        // re-emit (the intermediate null is not guaranteed to be observed),
+        // leaving isInitializing=true forever. EngineError's sequence number
+        // makes the second failure a distinct value.
+        val engineError = MutableStateFlow<EngineError?>(null)
+        whenever(llmEngine.lastError).doReturn(engineError)
+        whenever(llmEngine.assessCompatibility(any())).doReturn(
+            ModelCompatibility.Assessment(ModelCompatibility.Tier.SUPPORTED, 8 * gib, modelBytes)
+        )
+        val vm = viewModel()
+        advanceUntilIdle()
+
+        vm.startModelDownload()
+        advanceUntilIdle()
+        engineError.value = EngineError("This model needs more memory than your phone has.", 1)
+        advanceUntilIdle()
+        assertEquals(
+            "This model needs more memory than your phone has.",
+            vm.downloadState.value.error
+        )
+
+        // Retry: the UI state resets (spinner up, error cleared)...
+        vm.startModelDownload()
+        advanceUntilIdle()
+        assertTrue(vm.downloadState.value.isInitializing)
+        assertNull(vm.downloadState.value.error)
+
+        // ...and the identical failure, as a new sequenced event, lands again.
+        engineError.value = EngineError("This model needs more memory than your phone has.", 2)
+        advanceUntilIdle()
+
+        val state = vm.downloadState.value
+        assertFalse("retry must not spin forever", state.isInitializing)
         assertEquals("This model needs more memory than your phone has.", state.error)
     }
 }

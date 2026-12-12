@@ -56,7 +56,14 @@ object ModelCompatibility {
             "${formatGb(totalRamBytes)}, so Aria can't run Gemma 4 on this device."
 
     private fun formatGb(bytes: Long): String {
-        val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-        return if (gb % 1.0 == 0.0) "${gb.toInt()} GB" else String.format("%.1f GB", gb)
+        // Integer arithmetic: a floating-point `gb % 1.0 == 0.0` check is
+        // fragile for byte counts that don't divide exactly in binary.
+        val bytesPerGb = 1024L * 1024L * 1024L
+        val wholeGb = bytes / bytesPerGb
+        return if (bytes % bytesPerGb == 0L) {
+            "$wholeGb GB"
+        } else {
+            String.format("%.1f GB", bytes / bytesPerGb.toDouble())
+        }
     }
 }

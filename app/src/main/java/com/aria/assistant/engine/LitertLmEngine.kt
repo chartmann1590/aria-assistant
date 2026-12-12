@@ -43,15 +43,33 @@ class LitertLmEngine @Inject constructor(
     private val _isReady = MutableStateFlow(false)
     override val isReady: StateFlow<Boolean> = _isReady
 
-    private val _lastError = MutableStateFlow<String?>(null)
-    override val lastError: StateFlow<String?> = _lastError
+    private val _lastError = MutableStateFlow<EngineError?>(null)
+    override val lastError: StateFlow<EngineError?> = _lastError
+
+    /** Monotonic failure counter; makes every reported error a distinct value. */
+    private var errorSequence = 0L
+
+    @Volatile
+    private var loadedInputTokenLimit: Int? = null
+    override val inputTokenLimit: Int? get() = loadedInputTokenLimit
+
+    /**
+     * Publishes a failure. Each call carries a fresh sequence number, so a
+     * retry that fails with the identical message still emits a new value on
+     * [lastError] — StateFlow conflation of equal strings (even via an
+     * intermediate null that a collector may never observe, because the
+     * preflight failures below are set with no suspension point in between)
+     * previously swallowed the re-emission and left the UI on a spinner.
+     */
+    private fun reportError(message: String) {
+        _lastError.value = EngineError(message, ++errorSequence)
+    }
 
     override suspend fun initialize(modelPath: String): Unit = withContext(Dispatchers.IO) {
         initializationMutex.withLock {
-        // Clear any previous failure so a retry that fails the same way still
-        // re-emits on lastError (StateFlow conflates equal values) and the UI
-        // doesn't sit on a spinner.
+        // Clear any previous failure while a (re)try is in flight.
         _lastError.value = null
+        loadedInputTokenLimit = null
         if (_isReady.value && currentModelPath == modelPath) {
             AriaLogger.d("LitertLmEngine", "Already initialized, skipping")
             return@withLock
@@ -61,7 +79,7 @@ class LitertLmEngine @Inject constructor(
         if (!modelFile.exists()) {
             val err = "Model file not found: $modelPath"
             AriaLogger.e("LitertLmEngine", err)
-            _lastError.value = err
+            reportError(err)
             return@withContext
         }
         val memoryInfo = ActivityManager.MemoryInfo()
@@ -75,7 +93,7 @@ class LitertLmEngine @Inject constructor(
         if (assessment.tier == ModelCompatibility.Tier.UNSUPPORTED) {
             val err = ModelCompatibility.incompatibleMessage(assessment.modelBytes, assessment.totalRamBytes)
             AriaLogger.e("LitertLmEngine", err)
-            _lastError.value = err
+            reportError(err)
             return@withContext
         }
         val lowEnd = assessment.tier == ModelCompatibility.Tier.LOW_END
@@ -87,13 +105,16 @@ class LitertLmEngine @Inject constructor(
         if (memoryInfo.lowMemory && !lowEnd) {
             val err = "Not enough free memory to load the on-device model. Close other apps and try again."
             AriaLogger.e("LitertLmEngine", err)
-            _lastError.value = err
+            reportError(err)
             return@withContext
         }
         try {
             engine = initializeWithFallback(modelPath, cpuOnly = lowEnd)
             _isReady.value = true
             currentModelPath = modelPath
+            // Prompt builders (AgentRunner) must respect this cap in low-end
+            // mode; an over-long prompt fails inference outright there.
+            loadedInputTokenLimit = if (lowEnd) LOW_END_MAX_TOKENS else null
             _lastError.value = null
         } catch (e: CancellationException) {
             throw e
@@ -103,7 +124,7 @@ class LitertLmEngine @Inject constructor(
             // them escape and kill the process with no error shown.
             val err = "All backends failed: ${e.message}"
             AriaLogger.e("LitertLmEngine", err, e)
-            _lastError.value = err
+            reportError(err)
         }
         }
     }
@@ -160,7 +181,7 @@ class LitertLmEngine @Inject constructor(
         if (activeEngine == null) {
             val err = _lastError.value
             if (err != null) {
-                emit("Engine failed to start: $err")
+                emit("Engine failed to start: ${err.message}")
             } else {
                 emit("Engine not initialized yet — model may still be downloading. Please wait.")
             }

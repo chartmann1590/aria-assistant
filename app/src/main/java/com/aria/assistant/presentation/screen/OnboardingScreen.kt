@@ -312,7 +312,7 @@ fun OnboardingScreen(
                                     trackColor = Color.White.copy(alpha = 0.1f)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Loading model into GPU memory...", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text("Loading model into memory...", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             }
                         }
                     }

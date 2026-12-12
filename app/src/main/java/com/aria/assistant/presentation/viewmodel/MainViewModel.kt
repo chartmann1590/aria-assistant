@@ -22,6 +22,7 @@ import com.aria.assistant.engine.AriaStateManager
 import com.aria.assistant.engine.AriaTTS
 import com.aria.assistant.engine.IntentRouter
 import com.aria.assistant.engine.LlmEngine
+import com.aria.assistant.engine.ModelCompatibility
 import com.aria.assistant.engine.ModelDownloadManager
 import com.aria.assistant.engine.VoiceModelManager
 import com.aria.assistant.engine.WhisperSTT
@@ -148,7 +149,7 @@ class MainViewModel @Inject constructor(
                         }
                         stateManager.setState(AriaState.WAKING_UP)
                         AriaLogger.d("MainViewModel", "Model downloaded, initializing engine...")
-                        llmEngine.initialize(state.modelPath)
+                        initializeEngine(state.modelPath)
                     }
                     is ModelDownloadManager.DownloadState.Error -> {
                         AriaLogger.e("MainViewModel", "Gemma download failed: ${state.message}")
@@ -173,7 +174,7 @@ class MainViewModel @Inject constructor(
                 // Same stuck-state bug as onboarding: a failed initialize()
                 // otherwise left the app in WAKING_UP forever.
                 if (error != null && !llmEngine.isReady.value) {
-                    AriaLogger.e("MainViewModel", "Engine failed to start: $error")
+                    AriaLogger.e("MainViewModel", "Engine failed to start: ${error.message}")
                     stateManager.setState(AriaState.ERROR)
                 }
             }
@@ -184,6 +185,32 @@ class MainViewModel @Inject constructor(
             }
         }
         startColdBoot()
+    }
+
+    /**
+     * Routes every engine start on this screen through the same preflight
+     * RAM assessment onboarding uses, instead of calling initialize() blind:
+     * UNSUPPORTED devices never attempt a load (the state goes to ERROR with
+     * the reason logged; the engine's own gate remains as a backstop), while
+     * SUPPORTED and LOW_END loads proceed — the engine itself applies the
+     * CPU-only reduced-context config for LOW_END, and the best-effort
+     * disclaimer gate lives in onboarding, which precedes this screen.
+     */
+    private suspend fun initializeEngine(modelPath: String) {
+        val assessment = llmEngine.assessCompatibility(modelPath)
+        AriaLogger.d(
+            "MainViewModel",
+            "Compatibility: tier=${assessment.tier} totalRam=${assessment.totalRamBytes} modelBytes=${assessment.modelBytes}"
+        )
+        if (assessment.tier == ModelCompatibility.Tier.UNSUPPORTED) {
+            AriaLogger.e(
+                "MainViewModel",
+                "Device cannot run the model: ${ModelCompatibility.incompatibleMessage(assessment.modelBytes, assessment.totalRamBytes)}"
+            )
+            stateManager.setState(AriaState.ERROR)
+            return
+        }
+        llmEngine.initialize(modelPath)
     }
 
     private fun startColdBoot() {
@@ -202,7 +229,7 @@ class MainViewModel @Inject constructor(
                 if (cached != null) {
                     AriaLogger.d("MainViewModel", "Cached model found at $cached, initializing engine")
                     stateManager.setState(AriaState.WAKING_UP)
-                    llmEngine.initialize(cached)
+                    initializeEngine(cached)
                 } else {
                     AriaLogger.d("MainViewModel", "No cached model, starting download")
                     stateManager.setState(AriaState.DOWNLOADING)

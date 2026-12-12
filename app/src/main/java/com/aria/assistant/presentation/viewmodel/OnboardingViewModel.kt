@@ -117,7 +117,7 @@ class OnboardingViewModel @Inject constructor(
                     _downloadState.value = _downloadState.value.copy(
                         isDownloading = false,
                         isInitializing = false,
-                        error = error
+                        error = error.message
                     )
                 }
             }
