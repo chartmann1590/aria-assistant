@@ -136,6 +136,8 @@ class AgentRunner @Inject constructor(
             onStateChange(AriaState.PROCESSING)
             _streamingText.value = ""
 
+            enforceTokenBudget(messages)
+
             val responseText = collectFullResponse(messages) { token ->
                 // Append first, then derive display/speech state from the
                 // updated buffer — otherwise every delta would be computed
@@ -249,6 +251,28 @@ class AgentRunner @Inject constructor(
             speak(spokenText(toSpeak), onStateChange)
         } else {
             onStateChange(AriaState.IDLE)
+        }
+    }
+
+    /**
+     * Keeps the prompt under the loaded engine's input-token cap. Only
+     * low-end loads are capped (LitertLmEngine.LOW_END_MAX_TOKENS); on
+     * SUPPORTED devices [LlmEngine.inputTokenLimit] is null and this is a
+     * no-op. Room is reserved for the model's reply, since the cap covers
+     * input + output.
+     */
+    private fun enforceTokenBudget(messages: MutableList<ChatMessage>) {
+        val limit = llmEngine.inputTokenLimit ?: return
+        val budget = (limit - RESERVED_OUTPUT_TOKENS).coerceAtLeast(1)
+        val trimmed = PromptBudget.trimToBudget(messages, budget)
+        if (trimmed !== messages) {
+            AriaLogger.d(
+                "AgentRunner",
+                "Trimmed prompt from ~${PromptBudget.estimateTokens(messages)} to " +
+                    "~${PromptBudget.estimateTokens(trimmed)} tokens (cap $limit)"
+            )
+            messages.clear()
+            messages.addAll(trimmed)
         }
     }
 
@@ -449,5 +473,8 @@ class AgentRunner @Inject constructor(
 
     companion object {
         private const val MAX_ITERATIONS = 4
+
+        /** Tokens held back from a capped engine's context for the model's reply. */
+        private const val RESERVED_OUTPUT_TOKENS = 512
     }
 }
