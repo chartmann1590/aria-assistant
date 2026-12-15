@@ -75,6 +75,12 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   xml=$(dump)
   if echo "$xml" | grep -qF 'text="Continue"'; then log "model ready"; break; fi
   if echo "$xml" | grep -qF 'Try anyway'; then tap_text "Try anyway"; fi
+  if echo "$xml" | grep -qF 'No LiteRT backend could load the model'; then
+    # The CI emulator has no real GPU and this model needs the GPU backend.
+    # The app reports it on screen and keeps running, which is what we check.
+    shot no-gpu-backend; sleep 10; check "after engine load failure"
+    log "PASS (launch, relaunch, resume and download; inference skipped: emulator has no GPU)"; exit 0
+  fi
   if echo "$xml" | grep -qE 'Download failed|Retry Download'; then shot download-failed; log "$(echo "$xml" | grep -oE 'text="[^"]*(failed|Failed)[^"]*"' | head -2)"; fail "model download failed"; fi
   if echo "$xml" | grep -qF 'Initializing engine' && [ $bg_done -eq 0 ]; then
     # Leave the app while the engine loads (the old service-start crash path)
