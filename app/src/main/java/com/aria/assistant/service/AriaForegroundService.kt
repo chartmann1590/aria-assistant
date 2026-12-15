@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -16,6 +18,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aria.assistant.domain.model.AriaState
 import com.aria.assistant.domain.repository.SettingsRepository
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
@@ -61,6 +65,7 @@ class AriaForegroundService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     private var isMuted = false
+    private var startFailed = false
     private var whisperAvailable = false
     private var conversationJob: Job? = null
     @Volatile private var wakeWordEnabled = true
@@ -83,7 +88,30 @@ class AriaForegroundService : Service() {
             return
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification(AriaState.INITIALIZING))
+        // Android 14+ only allows a microphone foreground service while Aria is
+        // visible; a sticky restart or late start from the background throws
+        // SecurityException here (the #1 crash in the Nov 22 build). Stop
+        // quietly instead of crashing; the UI starts the service again when
+        // the user returns.
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(AriaState.INITIALIZING),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    0
+                }
+            )
+        } catch (e: RuntimeException) {
+            // SecurityException, or ForegroundServiceStartNotAllowedException
+            // (an IllegalStateException) on Android 12+.
+            AriaLogger.e("AriaForegroundService", "Cannot run in the foreground now: ${e.message}", e)
+            startFailed = true
+            stopSelf()
+            return
+        }
         initializeEngines()
         observeWakeWordSetting()
     }
@@ -406,7 +434,7 @@ class AriaForegroundService : Service() {
                     emit(if (read == chunkSize) chunk else chunk.copyOf(read))
                 }
             }
-        }
+        }.flowOn(Dispatchers.IO) // blocking reads must stay off the main thread (ANR)
 
         var result = ShortArray(0)
 
@@ -474,7 +502,15 @@ class AriaForegroundService : Service() {
     }
 
     private suspend fun playActivationPing() {
-        val toneGen = ToneGenerator(ToneGenerator.TONE_PROP_PROMPT, 50)
+        // ToneGenerator's constructor throws RuntimeException("Init failed")
+        // when the audio system has no free track (seen in the field). The
+        // ping is cosmetic, so skip it rather than crash.
+        val toneGen = try {
+            ToneGenerator(ToneGenerator.TONE_PROP_PROMPT, 50)
+        } catch (e: RuntimeException) {
+            AriaLogger.w("AriaForegroundService", "Activation ping unavailable: ${e.message}")
+            return
+        }
         try {
             toneGen.startTone(ToneGenerator.TONE_PROP_ACK)
             kotlinx.coroutines.delay(100)
@@ -484,6 +520,7 @@ class AriaForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (startFailed) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_MUTE -> toggleMute()
             ACTION_TRIGGER -> {
@@ -499,6 +536,10 @@ class AriaForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         AriaLogger.d("AriaForegroundService", "Service onDestroy")
+        if (startFailed) {
+            serviceScope.cancel()
+            return
+        }
         wakeWordDetector.stop()
         ariaTTS.stopSpeaking()
         serviceScope.cancel()

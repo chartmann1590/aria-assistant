@@ -1,0 +1,117 @@
+name: Release smoke test
+
+# Installs the minified (R8) release build on an emulator, walks onboarding,
+# downloads the model, sends a message and fails on any crash, ANR or native
+# abort. Added after Play rejected 1.0.0.20261212.1713 for crashing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_inference:
+        description: "Download the model and send a message (slow)"
+        required: false
+        default: "true"
+  push:
+    branches: [ "fix/**" ]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Materialize Firebase and release signing files
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          GH_REPO_OWNER: ${{ secrets.GH_REPO_OWNER }}
+          GH_REPO_NAME: ${{ secrets.GH_REPO_NAME }}
+        run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          printf '%s' "$RELEASE_KEYSTORE" | base64 --decode > app/release-upload.jks
+          {
+            echo 'storeFile=app/release-upload.jks'
+            printf 'storePassword=%s\n' "$RELEASE_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$RELEASE_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$RELEASE_KEY_PASSWORD"
+          } > keystore.properties
+          {
+            printf 'admob.app.id=%s\n' "$ADMOB_APP_ID"
+            printf 'github.repo.owner=%s\n' "$GH_REPO_OWNER"
+            printf 'github.repo.name=%s\n' "$GH_REPO_NAME"
+          } > local.properties
+
+      - name: Unit tests
+        run: ./gradlew test
+
+      - name: Build minified release APK
+        run: ./gradlew assembleRelease
+
+      - name: Check R8 kept LiteRT-LM callbacks
+        run: bash scripts/ci/check-r8-keeps.sh app/build/outputs/mapping/release/mapping.txt
+
+      - name: Check R8 left Android framework classes alone
+        run: |
+          echo "Dependency jars that bundle android.os.Process:"
+          for j in $(find ~/.gradle/caches -name '*.jar' -o -name 'classes.jar' 2>/dev/null); do
+            unzip -l "$j" 2>/dev/null | grep -q 'android/os/Process.class' && echo "  $j"
+          done || true
+          echo "android.* entries in mapping:"
+          grep -E '^android\.' app/build/outputs/mapping/release/mapping.txt | head -20 || true
+          if grep -E '^android\.[^ ]+ -> ' app/build/outputs/mapping/release/mapping.txt | awk '{ if ($1 != substr($3,1,length($3)-1)) f=1 } END { exit !f }'; then
+            echo "R8 renamed an android.* framework class"; exit 1; fi
+          if awk '/^android\./ {cls=1; next} /^[^ ]/ {cls=0} cls && / -> / {split($0,a," -> "); n=split(a[1],p," "); nm=p[n]; sub(/\(.*/,"",nm); if (nm != a[2]) {print; f=1}} END {exit !f}' app/build/outputs/mapping/release/mapping.txt; then
+            echo "R8 renamed members of an android.* framework class"; exit 1; fi
+          echo "OK"
+
+      - name: List native ABIs
+        run: unzip -l app/build/outputs/apk/release/app-release.apk | grep -E 'lib/[^/]+/' | awk '{print $4}' | cut -d/ -f2 | sort | uniq -c
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run smoke test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUN_INFERENCE: ${{ inputs.run_inference || 'true' }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 8192M
+          disk-size: 16G
+          heap-size: 1024M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/ci/release-smoke.sh app/build/outputs/apk/release/app-release.apk smoke-out
+
+      - name: Upload smoke results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-smoke-results
+          path: smoke-out/
+          if-no-files-found: ignore

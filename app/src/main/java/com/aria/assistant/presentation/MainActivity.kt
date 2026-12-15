@@ -15,6 +15,7 @@ import com.aria.assistant.domain.repository.SettingsRepository
 import com.aria.assistant.engine.AriaLogger
 import com.aria.assistant.presentation.screen.AriaNavHost
 import com.aria.assistant.presentation.ui.theme.AriaTheme
+import com.aria.assistant.service.AriaServiceController
 import com.aria.assistant.translation.UiTranslationManager
 import com.aria.assistant.translation.UiTranslationProvider
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,6 +32,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var translationManager: UiTranslationManager
+
+    @Inject
+    lateinit var serviceController: AriaServiceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,5 +56,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Retry a voice-service start that was deferred while Aria was in the
+        // background (Android 12+/14+ foreground-service rules).
+        serviceController.onAppForeground()
     }
 }

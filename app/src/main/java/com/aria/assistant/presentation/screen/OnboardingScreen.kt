@@ -447,7 +447,12 @@ fun OnboardingScreen(
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                     NebulaButton("Done — Start Using Aria", onClick = {
-                        context.startForegroundService(Intent(context, AriaForegroundService::class.java))
+                        try {
+                            context.startForegroundService(Intent(context, AriaForegroundService::class.java))
+                        } catch (e: IllegalStateException) {
+                            // Background start refused; MainActivity retries on resume.
+                        } catch (e: SecurityException) {
+                        }
                         viewModel.completeOnboarding()
                         onComplete()
                     })

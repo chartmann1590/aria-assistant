@@ -76,6 +76,13 @@ class PiperTtsEngine @Inject constructor(
             AriaLogger.e("PiperTtsEngine", "Failed to load: ${e.message}")
             release()
             return false
+        } catch (e: LinkageError) {
+            // ONNX Runtime's native library can fail to load on some devices
+            // (UnsatisfiedLinkError wrapped in NoClassDefFoundError). Fall
+            // back to Android TTS instead of crashing.
+            AriaLogger.e("PiperTtsEngine", "ONNX Runtime unavailable: ${e.message}")
+            release()
+            return false
         }
     }
 

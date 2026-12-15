@@ -45,6 +45,16 @@
 -dontwarn com.google.mediapipe.**
 -dontwarn org.tensorflow.**
 
+# ── LiteRT-LM (Gemma 4 engine, com.google.ai.edge.litertlm) ──────────────────
+# The native library calls back into Java/Kotlin by method name (for example
+# the streaming callback's onMessage/onDone). R8 renamed those methods in the
+# 1.0.0.20261122/20261212 release builds, so the first reply aborted the
+# process natively: "no non-static method ...onMessage(Ljava/lang/String;)V".
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep interface com.google.ai.edge.litertlm.** { *; }
+-keep class * implements com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+
 # ── ONNX Runtime (Whisper STT, wake word) ────────────────────────────────────
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
@@ -117,3 +127,13 @@
 -keepclasseswithmembers class com.aria.assistant.data.feedback.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# ── Android framework stubs bundled by dependencies ────────────────────────
+# A dependency ships its own copy of some android.* classes. R8 then treated
+# android.os.Process as app code and renamed its static methods, so Google
+# Play services crashed on launch with
+# "NoSuchMethodError: No static method a()Z in class Landroid/os/Process;".
+# Never rename or strip anything in the framework namespace.
+-keep class android.** { *; }
+-keep interface android.** { *; }
+-dontwarn android.**
