@@ -127,3 +127,13 @@
 -keepclasseswithmembers class com.aria.assistant.data.feedback.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# ── Android framework stubs bundled by dependencies ────────────────────────
+# A dependency ships its own copy of some android.* classes. R8 then treated
+# android.os.Process as app code and renamed its static methods, so Google
+# Play services crashed on launch with
+# "NoSuchMethodError: No static method a()Z in class Landroid/os/Process;".
+# Never rename or strip anything in the framework namespace.
+-keep class android.** { *; }
+-keep interface android.** { *; }
+-dontwarn android.**

@@ -70,6 +70,20 @@ jobs:
       - name: Check R8 kept LiteRT-LM callbacks
         run: bash scripts/ci/check-r8-keeps.sh app/build/outputs/mapping/release/mapping.txt
 
+      - name: Check R8 left Android framework classes alone
+        run: |
+          echo "Dependency jars that bundle android.os.Process:"
+          for j in $(find ~/.gradle/caches -name '*.jar' -o -name 'classes.jar' 2>/dev/null); do
+            unzip -l "$j" 2>/dev/null | grep -q 'android/os/Process.class' && echo "  $j"
+          done || true
+          echo "android.* entries in mapping:"
+          grep -E '^android\.' app/build/outputs/mapping/release/mapping.txt | head -20 || true
+          if grep -E '^android\.[^ ]+ -> ' app/build/outputs/mapping/release/mapping.txt | awk '{ if ($1 != substr($3,1,length($3)-1)) f=1 } END { exit !f }'; then
+            echo "R8 renamed an android.* framework class"; exit 1; fi
+          if awk '/^android\./ {cls=1; next} /^[^ ]/ {cls=0} cls && / -> / {split($0,a," -> "); n=split(a[1],p," "); nm=p[n]; sub(/\(.*/,"",nm); if (nm != a[2]) {print; f=1}} END {exit !f}' app/build/outputs/mapping/release/mapping.txt; then
+            echo "R8 renamed members of an android.* framework class"; exit 1; fi
+          echo "OK"
+
       - name: List native ABIs
         run: unzip -l app/build/outputs/apk/release/app-release.apk | grep -E 'lib/[^/]+/' | awk '{print $4}' | cut -d/ -f2 | sort | uniq -c
 
