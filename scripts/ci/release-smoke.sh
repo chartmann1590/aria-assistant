@@ -34,7 +34,14 @@ PY
   adb shell input tap $b; log "tapped '$1' at $b"; return 0
 }
 has_text() { dump | grep -qiF "$1"; }
-fail() { log "FAIL: $*"; shot fail; crashed; exit 1; }
+fail() {
+  log "FAIL: $*"; shot fail; crashed
+  echo "===== crash buffer ====="; cat "$OUT/logcat-crash.txt" 2>/dev/null | tail -150
+  echo "===== app log lines ====="
+  grep -E "$PKG|AndroidRuntime|DEBUG  |libc  |ActivityManager|ActivityTaskManager|Aria|litert|onnx" "$OUT/logcat.txt" 2>/dev/null | tail -200
+  echo "===== current UI ====="; dump | grep -oE 'text="[^"]+"' | head -40
+  exit 1
+}
 check() { alive || fail "app process gone ($1)"; if crashed; then fail "crash/ANR in logcat ($1)"; fi; }
 
 adb logcat -c; adb logcat -b crash -c 2>/dev/null || true
