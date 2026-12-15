@@ -60,6 +60,7 @@ class AriaForegroundService : Service() {
     @Inject lateinit var ariaTTS: AriaTTS
     @Inject lateinit var llmEngine: LlmEngine
     @Inject lateinit var stateManager: AriaStateManager
+    @Inject lateinit var serviceController: AriaServiceController
     @Inject lateinit var settingsRepository: SettingsRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -109,6 +110,7 @@ class AriaForegroundService : Service() {
             // (an IllegalStateException) on Android 12+.
             AriaLogger.e("AriaForegroundService", "Cannot run in the foreground now: ${e.message}", e)
             startFailed = true
+            serviceController.onForegroundStartRefused()
             stopSelf()
             return
         }
