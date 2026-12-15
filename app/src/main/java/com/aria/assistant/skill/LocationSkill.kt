@@ -44,8 +44,16 @@ class LocationSkill @Inject constructor(
         val fused = LocationServices.getFusedLocationProviderClient(context)
         fused.lastLocation.addOnSuccessListener { location ->
             if (location != null) {
-                val geocoder = Geocoder(context, Locale.getDefault())
-                val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
+                // Geocoder throws IOException when its backend service is
+                // unreachable; fall back to coordinates instead of crashing.
+                val addresses = try {
+                    Geocoder(context, Locale.getDefault())
+                        .getFromLocation(location.latitude, location.longitude, 1)
+                } catch (e: java.io.IOException) {
+                    null
+                } catch (e: IllegalArgumentException) {
+                    null
+                }
                 val placeName = if (!addresses.isNullOrEmpty()) {
                     addresses[0].getAddressLine(0)
                 } else {

@@ -45,6 +45,16 @@
 -dontwarn com.google.mediapipe.**
 -dontwarn org.tensorflow.**
 
+# ── LiteRT-LM (Gemma 4 engine, com.google.ai.edge.litertlm) ──────────────────
+# The native library calls back into Java/Kotlin by method name (for example
+# the streaming callback's onMessage/onDone). R8 renamed those methods in the
+# 1.0.0.20261122/20261212 release builds, so the first reply aborted the
+# process natively: "no non-static method ...onMessage(Ljava/lang/String;)V".
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep interface com.google.ai.edge.litertlm.** { *; }
+-keep class * implements com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+
 # ── ONNX Runtime (Whisper STT, wake word) ────────────────────────────────────
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
