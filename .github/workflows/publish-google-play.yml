@@ -11,6 +11,11 @@ on:
         description: "Optional release notes"
         required: false
         type: string
+      stage_only:
+        description: 'Upload without sending for review (needed after Google rejects an update; then press "Send for review" in the Play Console)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -153,3 +158,4 @@ jobs:
           status: completed
           whatsNewDirectory: distribution/whatsnew
           mappingFile: app/build/outputs/mapping/release/mapping.txt
+          changesNotSentForReview: ${{ inputs.stage_only }}
