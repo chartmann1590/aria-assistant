@@ -5,7 +5,10 @@
 set -euo pipefail
 mapping="$1"
 [ -f "$mapping" ] || { echo "mapping not found: $mapping"; exit 1; }
+# Compiler-generated $$ExternalSynthetic* lambda holders are created by R8
+# itself and are never looked up by name from native code, so skip them.
 renamed=$(grep -E '^com\.google\.ai\.edge\.litertlm\.[^ ]+ -> ' "$mapping" \
+  | grep -v 'ExternalSynthetic' \
   | awk '{ if ($1 != substr($3,1,length($3)-1)) print }' || true)
 members=$(awk '
   /^[^ ]/ { cls = $1; inlit = (cls ~ /^com\.google\.ai\.edge\.litertlm\./) ; next }
