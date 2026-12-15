@@ -48,6 +48,14 @@ class AriaServiceController @Inject constructor(
         }
     }
 
+    /**
+     * Called by the service when Android refused its foreground start, so the
+     * next time Aria's UI comes to the foreground the start is retried.
+     */
+    fun onForegroundStartRefused() {
+        pendingStart = true
+    }
+
     /** Called when Aria's UI comes to the foreground; retries a deferred start. */
     fun onAppForeground() {
         if (pendingStart) startService()

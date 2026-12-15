@@ -19,6 +19,9 @@ members=$(awk '
   }' "$mapping" | grep -E 'onMessage|onDone|onError' || true)
 count=$(grep -cE '^com\.google\.ai\.edge\.litertlm\.' "$mapping" || true)
 echo "LiteRT-LM classes in mapping: $count"
+if [ "${count:-0}" -eq 0 ]; then
+  echo "No LiteRT-LM classes in the mapping; wrong or truncated mapping file?"; exit 1
+fi
 if [ -n "$renamed" ] || [ -n "$members" ]; then
   echo "R8 renamed LiteRT-LM code:"; echo "$renamed"; echo "$members"; exit 1
 fi
