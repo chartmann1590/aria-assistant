@@ -257,7 +257,11 @@ fun OnboardingScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = when {
-                            downloadState.error != null -> "Download failed: ${downloadState.error}"
+                            downloadState.error != null -> if (downloadState.errorIsLoadFailure) {
+                                downloadState.error!!
+                            } else {
+                                "Download failed: ${downloadState.error}"
+                            }
                             downloadState.isReady -> "AI model ready!"
                             downloadState.lowEndWarning != null -> "Low-memory device detected"
                             downloadState.lowEndDeclined -> "Low-memory mode not started"
@@ -362,7 +366,10 @@ fun OnboardingScreen(
                     }
                     if (downloadState.error != null) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        NebulaButton("Retry Download", onClick = { viewModel.startModelDownload() })
+                        NebulaButton(
+                            if (downloadState.errorIsLoadFailure) "Try Again" else "Retry Download",
+                            onClick = { viewModel.startModelDownload() }
+                        )
                     }
                 }
 

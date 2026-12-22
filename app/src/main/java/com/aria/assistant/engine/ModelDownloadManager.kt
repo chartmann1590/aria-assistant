@@ -19,8 +19,13 @@ import javax.inject.Singleton
 class ModelDownloadManager @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private companion object {
+    companion object {
         const val MIN_LLM_MODEL_BYTES = 1_000_000_000L
+
+        /** Exact-size match for known models; size floor for anything else. */
+        fun isUsableModelFile(file: File, expectedBytes: Long?): Boolean =
+            if (expectedBytes != null) file.length() == expectedBytes
+            else file.length() >= MIN_LLM_MODEL_BYTES
     }
 
     sealed class DownloadState {
@@ -37,7 +42,12 @@ class ModelDownloadManager @Inject constructor(
     suspend fun downloadModel(url: String, filename: String) = withContext(Dispatchers.IO) {
         val outputFile = File(context.filesDir, "models/$filename")
         val partialFile = File(outputFile.parentFile, "${outputFile.name}.part")
-        if (outputFile.exists() && outputFile.length() >= MIN_LLM_MODEL_BYTES) {
+        // A cached model only counts if it is exactly the pinned file.
+        // Anything else (older export, truncated or corrupt file) is deleted
+        // and re-downloaded — a merely "big enough" file stranded users when
+        // the upstream model changed in place in Dec 2026.
+        val expectedBytes = ModelCatalog.expectedBytesFor(filename)
+        if (outputFile.exists() && isUsableModelFile(outputFile, expectedBytes)) {
             AriaLogger.d("ModelDownloadManager", "Model already cached at ${outputFile.absolutePath} (${outputFile.length()} bytes)")
             _state.value = DownloadState.Complete(outputFile.absolutePath)
             return@withContext
@@ -84,8 +94,18 @@ class ModelDownloadManager @Inject constructor(
                     }
                 }
             }
-            if (partialFile.length() < MIN_LLM_MODEL_BYTES) {
-                throw java.io.IOException("Downloaded model is incomplete (${partialFile.length()} bytes)")
+            if (!isUsableModelFile(partialFile, expectedBytes)) {
+                val got = partialFile.length()
+                // A wrong-size file will never load; don't keep it as a
+                // resume point for the next attempt.
+                partialFile.delete()
+                throw java.io.IOException(
+                    if (expectedBytes != null) {
+                        "Downloaded model is incomplete or damaged ($got of $expectedBytes bytes). Please try again."
+                    } else {
+                        "Downloaded model is incomplete ($got bytes)"
+                    }
+                )
             }
             if (!partialFile.renameTo(outputFile)) {
                 throw java.io.IOException("Could not finalize downloaded model")
@@ -100,8 +120,13 @@ class ModelDownloadManager @Inject constructor(
 
     fun getCachedModelPath(filename: String): String? {
         val file = File(context.filesDir, "models/$filename")
-        return if (file.exists() && file.length() >= MIN_LLM_MODEL_BYTES) file.absolutePath else null
+        return if (file.exists() && isUsableModelFile(file, ModelCatalog.expectedBytesFor(filename))) {
+            file.absolutePath
+        } else {
+            null
+        }
     }
+
 
     suspend fun downloadFile(url: String, outputFile: File) = withContext(Dispatchers.IO) {
         fileDownloadMutex.withLock {

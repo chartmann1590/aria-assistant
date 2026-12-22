@@ -1,4 +1,4 @@
-﻿package com.aria.assistant.presentation.viewmodel
+package com.aria.assistant.presentation.viewmodel
 
 import android.Manifest
 import android.app.Activity
@@ -110,19 +110,13 @@ class MainViewModel @Inject constructor(
     private var isMuted = false
 
     companion object {
-        private const val MODEL_E2B_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
-        private const val MODEL_E2B_FILENAME = "gemma-4-E2B-it.litertlm"
-        private const val MODEL_E4B_URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm"
-        private const val MODEL_E4B_FILENAME = "gemma-4-E4B-it.litertlm"
         private const val WHISPER_ENCODER_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-encoder.int8.onnx"
         private const val WHISPER_DECODER_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-decoder.int8.onnx"
         private const val WHISPER_TOKENS_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-tokens.txt"
     }
 
-    private fun modelUrlFor(model: String): Pair<String, String> {
-        return if (model == "E4B") MODEL_E4B_URL to MODEL_E4B_FILENAME
-        else MODEL_E2B_URL to MODEL_E2B_FILENAME
-    }
+    private fun modelUrlFor(model: String): Pair<String, String> =
+        com.aria.assistant.engine.ModelCatalog.urlAndFilename(model)
 
     init {
         viewModelScope.launch {

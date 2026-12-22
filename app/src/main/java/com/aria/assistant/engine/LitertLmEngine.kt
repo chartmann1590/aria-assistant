@@ -33,6 +33,9 @@ class LitertLmEngine @Inject constructor(
          * with "Input token ids are too long: 2006 >= 1024".
          */
         const val LOW_END_MAX_TOKENS = 4096
+
+        /** Keep in sync with litertLm in gradle/libs.versions.toml. */
+        const val RUNTIME_VERSION = "0.21.0"
     }
 
     private var engine: Engine? = null
@@ -122,9 +125,16 @@ class LitertLmEngine @Inject constructor(
             // Native load failures surface as Errors (e.g. UnsatisfiedLinkError,
             // OutOfMemoryError), not Exceptions — catching only Exception let
             // them escape and kill the process with no error shown.
-            val err = "All backends failed: ${e.message}"
-            AriaLogger.e("LitertLmEngine", err, e)
-            reportError(err)
+            // The raw native message belongs in the log, never on screen:
+            // users were shown "Download failed: All backends failed: No
+            // LiteRT backend could load the model" for a load failure that
+            // had nothing to do with downloading.
+            AriaLogger.e("LitertLmEngine", "All backends failed: ${e.message}", e)
+            reportError(
+                "The AI model couldn't start on this device. Downloading it " +
+                    "again fixes a damaged model file; if that doesn't help, " +
+                    "this device may not be able to run the model."
+            )
         }
         }
     }
@@ -136,21 +146,55 @@ class LitertLmEngine @Inject constructor(
     }
 
     private fun initializeWithFallback(modelPath: String, cpuOnly: Boolean = false): Engine {
+        clearCachesIfRuntimeChanged()
+        // First pass as-is, then one automatic recovery pass with the
+        // compiled-model caches cleared. A stale or incompatible cache used
+        // to poison every later attempt because nothing ever invalidated it.
+        tryLoadWithBackends(modelPath, cpuOnly)?.let { return it }
+        AriaLogger.d("LitertLmEngine", "All backends failed; clearing compiled caches and retrying once")
+        clearCompiledCaches(modelPath)
+        tryLoadWithBackends(modelPath, cpuOnly)?.let { return it }
+        throw IllegalStateException("No LiteRT backend could load the model", lastLoadFailure)
+    }
+
+    private var lastLoadFailure: Throwable? = null
+
+    private fun tryLoadWithBackends(modelPath: String, cpuOnly: Boolean): Engine? {
         // Low-end mode is CPU-only with a small context: the GPU native load
         // is the UnsatisfiedLinkError crash source on UNISOC-class devices,
         // GPU buffers cost extra RAM, and a smaller KV cache shrinks the
-        // resident footprint. maxNumTokens caps the context in litertlm
-        // 0.13.1's EngineConfig.
+        // resident footprint. maxNumTokens caps the context in the
+        // LiteRT-LM EngineConfig.
         val maxTokens = if (cpuOnly) LOW_END_MAX_TOKENS else null
-        val attempts = if (cpuOnly) {
-            listOf("CPU" to { EngineConfig(modelPath, Backend.CPU(), maxNumTokens = maxTokens) })
+        // Each backend gets its own cache directory so one backend's
+        // compiled output can't poison the other.
+        val attempts: List<Pair<String, () -> EngineConfig>> = if (cpuOnly) {
+            listOf("CPU" to {
+                EngineConfig(
+                    modelPath = modelPath,
+                    backend = Backend.CPU(),
+                    maxNumTokens = maxTokens,
+                    cacheDir = cacheDirFor("cpu"),
+                )
+            })
         } else {
             listOf(
-                "GPU" to { EngineConfig(modelPath, Backend.GPU()) },
-                "CPU" to { EngineConfig(modelPath, Backend.CPU()) },
+                "GPU" to {
+                    EngineConfig(
+                        modelPath = modelPath,
+                        backend = Backend.GPU(),
+                        cacheDir = cacheDirFor("gpu"),
+                    )
+                },
+                "CPU" to {
+                    EngineConfig(
+                        modelPath = modelPath,
+                        backend = Backend.CPU(),
+                        cacheDir = cacheDirFor("cpu"),
+                    )
+                },
             )
         }
-        var lastFailure: Throwable? = null
         for ((name, createConfig) in attempts) {
             AriaLogger.d("LitertLmEngine", "Trying $name backend...")
             var candidate: Engine? = null
@@ -165,7 +209,7 @@ class LitertLmEngine @Inject constructor(
                 // A GPU native library that fails to load throws
                 // UnsatisfiedLinkError (an Error, not an Exception). It must
                 // be caught here so the CPU backend still gets its chance.
-                lastFailure = failure
+                lastLoadFailure = failure
                 AriaLogger.d("LitertLmEngine", "$name failed: ${failure.message}")
                 if (candidate?.isInitialized() == true) {
                     runCatching { candidate.close() }
@@ -173,7 +217,39 @@ class LitertLmEngine @Inject constructor(
                 }
             }
         }
-        throw IllegalStateException("No LiteRT backend could load the model", lastFailure)
+        return null
+    }
+
+    private fun cacheDirFor(backend: String): String =
+        java.io.File(context.cacheDir, "litert-$backend").apply { mkdirs() }.path
+
+    /** Compiled-program caches, per backend plus any model-adjacent XNNPACK cache. */
+    private fun clearCompiledCaches(modelPath: String) {
+        listOf("litert-cpu", "litert-gpu").forEach {
+            runCatching { java.io.File(context.cacheDir, it).deleteRecursively() }
+        }
+        val modelFile = java.io.File(modelPath)
+        modelFile.parentFile?.listFiles()?.forEach { sibling ->
+            if (sibling.name.startsWith(modelFile.name + ".") &&
+                sibling.name.contains("cache", ignoreCase = true)
+            ) {
+                runCatching { sibling.deleteRecursively() }
+            }
+        }
+    }
+
+    private fun clearCachesIfRuntimeChanged() {
+        val prefs = context.getSharedPreferences("litert-runtime", Context.MODE_PRIVATE)
+        if (prefs.getString("version", null) != RUNTIME_VERSION) {
+            // Compiled-program caches from another runtime version can
+            // poison engine creation across an upgrade; start clean. The
+            // model-adjacent caches are cleared on the first load attempt
+            // after an upgrade via the retry pass if anything still fails.
+            listOf("litert-cpu", "litert-gpu").forEach {
+                runCatching { java.io.File(context.cacheDir, it).deleteRecursively() }
+            }
+            prefs.edit().putString("version", RUNTIME_VERSION).apply()
+        }
     }
 
     override fun chat(messages: List<ChatMessage>): Flow<String> = flow {
