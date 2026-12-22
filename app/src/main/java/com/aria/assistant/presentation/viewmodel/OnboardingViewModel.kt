@@ -1,4 +1,4 @@
-﻿package com.aria.assistant.presentation.viewmodel
+package com.aria.assistant.presentation.viewmodel
 
 import android.content.Context
 import android.content.Intent
@@ -30,6 +30,8 @@ data class OnboardingDownloadState(
     val isInitializing: Boolean = false,
     val isReady: Boolean = false,
     val error: String? = null,
+    /** True when [error] is a model-load failure, not a download failure. */
+    val errorIsLoadFailure: Boolean = false,
     /** Non-null on low-end devices: disclaimer that must be accepted before any load. */
     val lowEndWarning: String? = null,
     /** True after the user declined the low-end disclaimer. */
@@ -52,17 +54,8 @@ class OnboardingViewModel @Inject constructor(
     val supportedUiLanguages: List<UiLanguage> = translationManager.supportedLanguages
     val translationStatus: StateFlow<TranslationStatus> = translationManager.status
 
-    companion object {
-        private const val MODEL_E2B_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm"
-        private const val MODEL_E2B_FILENAME = "gemma-4-E2B-it.litertlm"
-        private const val MODEL_E4B_URL = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm"
-        private const val MODEL_E4B_FILENAME = "gemma-4-E4B-it.litertlm"
-    }
-
-    private fun modelUrlFor(model: String): Pair<String, String> {
-        return if (model == "E4B") MODEL_E4B_URL to MODEL_E4B_FILENAME
-        else MODEL_E2B_URL to MODEL_E2B_FILENAME
-    }
+    private fun modelUrlFor(model: String): Pair<String, String> =
+        com.aria.assistant.engine.ModelCatalog.urlAndFilename(model)
 
     init {
         viewModelScope.launch {
@@ -92,7 +85,8 @@ class OnboardingViewModel @Inject constructor(
                     is ModelDownloadManager.DownloadState.Error -> {
                         _downloadState.value = _downloadState.value.copy(
                             isDownloading = false,
-                            error = state.message
+                            error = state.message,
+                            errorIsLoadFailure = false
                         )
                     }
                 }
@@ -117,7 +111,8 @@ class OnboardingViewModel @Inject constructor(
                     _downloadState.value = _downloadState.value.copy(
                         isDownloading = false,
                         isInitializing = false,
-                        error = error.message
+                        error = error.message,
+                        errorIsLoadFailure = true
                     )
                 }
             }

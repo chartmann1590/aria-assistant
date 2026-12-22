@@ -163,6 +163,13 @@ android {
     }
 }
 
+configurations.all {
+    // Hilt's metadata reader must understand LiteRT-LM 0.21.0's Kotlin 2.4
+    // metadata. This is Google's documented alternative to a Hilt upgrade
+    // that would demand AGP 9; AI Edge Gallery forces the same version.
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+}
+
 dependencies {
     implementation(libs.openwakeword)
     implementation(libs.onnxruntime.android)
@@ -192,6 +199,8 @@ dependencies {
     implementation(libs.jsoup)
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.litertlm.android)
+    ksp("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+    annotationProcessor("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
     implementation(libs.play.services.location)
     implementation(libs.play.services.ads)
     implementation(libs.user.messaging.platform)

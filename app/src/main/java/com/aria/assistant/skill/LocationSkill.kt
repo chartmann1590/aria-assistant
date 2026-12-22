@@ -45,13 +45,17 @@ class LocationSkill @Inject constructor(
         fused.lastLocation.addOnSuccessListener { location ->
             if (location != null) {
                 // Geocoder throws IOException when its backend service is
-                // unreachable; fall back to coordinates instead of crashing.
+                // unreachable, and on some devices that IOException wraps a
+                // TimeoutException from the geocode service binding; other
+                // devices throw runtime exceptions. Any failure falls back
+                // to coordinates instead of crashing the chat prompt that
+                // happened to ask for the location (seen on device
+                // 2026-12-21: FATAL EXCEPTION main, Waited 5 seconds for
+                // [ReverseGeocode], ~5 s after every typed prompt).
                 val addresses = try {
                     Geocoder(context, Locale.getDefault())
                         .getFromLocation(location.latitude, location.longitude, 1)
-                } catch (e: java.io.IOException) {
-                    null
-                } catch (e: IllegalArgumentException) {
+                } catch (e: Exception) {
                     null
                 }
                 val placeName = if (!addresses.isNullOrEmpty()) {
