@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 
 class ModelCatalogTest {
 
@@ -30,9 +31,9 @@ class ModelCatalogTest {
         val exact = File.createTempFile("model-exact", ".bin")
         val wrongSize = File.createTempFile("model-wrong", ".bin")
         try {
-            exact.setLength(ModelCatalog.E2B_EXPECTED_BYTES)
+            RandomAccessFile(exact, "rw").use { it.setLength(ModelCatalog.E2B_EXPECTED_BYTES) }
             // The pre-Dec-14 export's size: big, valid-looking, wrong file.
-            wrongSize.setLength(2_588_147_712L)
+            RandomAccessFile(wrongSize, "rw").use { it.setLength(2_588_147_712L) }
             assertTrue(
                 ModelDownloadManager.isUsableModelFile(exact, ModelCatalog.E2B_EXPECTED_BYTES)
             )
@@ -49,7 +50,7 @@ class ModelCatalogTest {
     fun usableModelFileFallsBackToSizeFloorForUnknownModels() {
         val small = File.createTempFile("model-small", ".bin")
         try {
-            small.setLength(123L)
+            RandomAccessFile(small, "rw").use { it.setLength(123L) }
             assertFalse(ModelDownloadManager.isUsableModelFile(small, null))
         } finally {
             small.delete()
