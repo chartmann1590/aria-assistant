@@ -140,6 +140,14 @@ jobs:
               printf '%s\n' 'Bug fixes and performance improvements.' > "$notes_file"
             fi
           fi
+          # Google Play rejects release notes over 500 characters, and the
+          # git-log fallback above ran to 1,650 chars on the PR #14 publish
+          # (run 51003787103), killing the release at the edit commit.
+          if [ "$(wc -m < "$notes_file")" -gt 500 ]; then
+            head -c 497 "$notes_file" > "$notes_file.tmp"
+            printf '...' >> "$notes_file.tmp"
+            mv "$notes_file.tmp" "$notes_file"
+          fi
 
       - name: Upload release bundle artifact
         uses: actions/upload-artifact@v4
