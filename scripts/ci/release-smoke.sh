@@ -74,6 +74,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 20; check "model download/load"
   xml=$(dump)
   if echo "$xml" | grep -qF 'text="Continue"'; then log "model ready"; break; fi
+  if echo "$xml" | grep -qF 'text="Microphone Access"'; then log "model ready (auto-advanced to step 3)"; break; fi
   if echo "$xml" | grep -qF 'Try anyway'; then tap_text "Try anyway"; fi
   if echo "$xml" | grep -qF 'No LiteRT backend could load the model'; then
     # The CI emulator has no real GPU and this model needs the GPU backend.
@@ -90,8 +91,15 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   fi
 done
 shot 04-model-ready
-has_text 'text="Continue"' || fail "model never became ready"
-tap_text "Continue"; sleep 3
+# Ready shows either as the step-2 "Continue" button or, because the app
+# auto-advances the moment the engine is ready, the step-3 mic screen.
+if has_text 'text="Continue"'; then
+  tap_text "Continue"; sleep 3
+elif has_text 'text="Microphone Access"'; then
+  log "already on step 3 (auto-advanced)"
+else
+  fail "model never became ready"
+fi
 tap_text "Allow Microphone Access" && sleep 3
 tap_text "Skip" && sleep 3
 tap_text "Skip" && sleep 3
